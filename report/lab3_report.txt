@@ -1,0 +1,349 @@
+--------------------
+Lab 3 Report
+--------------------
+
+----------
+Grammar
+----------
+
+The expression grammar is implemented with recursive descent. Each parser
+method handles one precedence level and calls the next higher-precedence
+method first:
+
+expression  -> equality
+equality    -> comparison (("!=" | "==") comparison)*
+comparison  -> term ((">" | ">=" | "<" | "<=") term)*
+term        -> factor (("-" | "+") factor)*
+factor      -> unary (("/" | "*" | "%") unary)*
+unary       -> ("!" | "-") unary | primary
+primary     -> literal | "(" expression ")"
+
+The parser creates `Literal`, `Unary`, `Binary`, and `Grouping` AST nodes.
+The `AstPrinter` prints these nodes in Lisp-style prefix notation.
+
+The precedence rules are ordered from lowest to highest:
+
+1. Equality: `==`, `!=`
+2. Comparison: `>`, `>=`, `<`, `<=`
+3. Addition and subtraction: `+`, `-`
+4. Multiplication, division, and modulo: `*`, `/`, `%`
+5. Unary operators: `!`, `-`
+6. Primary expressions: literals and grouped expressions
+
+Binary operators at the same precedence level are left-associative because
+the parser repeatedly replaces the expression on the left with a new
+`Binary` node. For example:
+
+1 - 2 - 3
+
+is parsed as:
+
+(- (- 1 2) 3)
+
+Unary operators are right-associative because `unary()` recursively calls
+itself after consuming an operator. Parentheses override the normal
+precedence order and create a `Grouping` node.
+
+The grammar has not changed since Lab 2. Lab 3 continues to use the same
+literal types: integers, floating-point numbers, strings, `true`, `false`,
+and `none`. The changes for this lab integrate the existing parser into the
+main program's file-input path and add broader parser test cases. The
+language still differs from Lox by using `none` instead of `nil` and by
+supporting the modulo operator `%`.
+
+----------------
+Dependency/setup
+----------------
+
+The project has no external dependencies.
+
+Run the Lab 3 test script from the repository root:
+
+python test\lab3\lab3_test.py
+
+The test script imports `Scanner`, `Parser`, `ParseError`, and `AstPrinter`
+from `src\language.py`. It sends source strings through the same pipeline
+used by file-input mode:
+
+tokens = Scanner(source).scan_tokens()
+expression = Parser(tokens).parse()
+print(printer.print(expression))
+
+The main program can be run in file-input mode with:
+
+python src\language.py test\lab3\lab3_test.txt
+
+It can also be run in REPL mode with:
+
+python src\language.py
+
+----------
+Test cases
+----------
+
+Case 1: arithmetic, comparison, and precedence
+
+Purpose:
+
+Test arithmetic operators, comparison operators, grouping, and precedence.
+
+Source input:
+
+17 + 3 * 43 - (54 / 1) % 2 == 7283 != 92938 <= 83844
+
+Expected output:
+
+(!= (== (- (+ 17 (* 3 43)) (% (group (/ 54 1)) 2)) 7283) (<= 92938 83844))
+
+Actual output:
+
+(!= (== (- (+ 17 (* 3 43)) (% (group (/ 54 1)) 2)) 7283) (<= 92938 83844))
+
+Case 2: unary operators
+
+Purpose:
+
+Test logical negation and unary numeric negation.
+
+Source input:
+
+!-1
+
+Expected output:
+
+(! (- 1))
+
+Actual output:
+
+(! (- 1))
+
+Case 3: string and boolean literals
+
+Purpose:
+
+Test string literals and the `true` boolean literal in an equality
+expression.
+
+Source input:
+
+"working" == true
+
+Expected output:
+
+(== working true)
+
+Actual output:
+
+(== working true)
+
+Case 4: false and none literals
+
+Purpose:
+
+Test the `false` and `none` literal values in an inequality expression.
+
+Source input:
+
+false != none
+
+Expected output:
+
+(!= false none)
+
+Actual output:
+
+(!= false none)
+
+Case 5: floating-point literal
+
+Purpose:
+
+Test scanning and parsing of a floating-point literal.
+
+Source input:
+
+45.67
+
+Expected output:
+
+45.67
+
+Actual output:
+
+45.67
+
+Case 6: individual binary operators
+
+Purpose:
+
+Test each supported binary operator independently.
+
+Source input and expected output:
+
+1 + 2       -> (+ 1 2)
+1 - 2       -> (- 1 2)
+1 * 2       -> (* 1 2)
+1 / 2       -> (/ 1 2)
+1 % 2       -> (% 1 2)
+1 > 2       -> (> 1 2)
+1 >= 2      -> (>= 1 2)
+1 < 2       -> (< 1 2)
+1 <= 2      -> (<= 1 2)
+1 == 2      -> (== 1 2)
+1 != 2      -> (!= 1 2)
+
+Actual output:
+
+(+ 1 2)
+(- 1 2)
+(* 1 2)
+(/ 1 2)
+(% 1 2)
+(> 1 2)
+(>= 1 2)
+(< 1 2)
+(<= 1 2)
+(== 1 2)
+(!= 1 2)
+
+Case 7: unrecognized character error
+
+Purpose:
+
+Test the scanner and parser response to an unsupported character.
+
+Source input:
+
+1 @ 2
+
+Expected output:
+
+Unrecognized character '@' at line 1
+Expected end of expression at line 1
+
+Actual output:
+
+Unrecognized character '@' at line 1
+  Expected end of expression at line 1
+
+Cause:
+
+`@` is not a recognized token. The scanner skips it, leaving an extra
+literal after the first expression, so the parser reports an unexpected
+remaining token.
+
+Case 8: unterminated string error
+
+Purpose:
+
+Test the scanner response to a string without a closing quotation mark.
+
+Source input:
+
+"unfinished
+
+Expected output:
+
+Unterminated string at line 1
+Expected expression at line 1
+
+Actual output:
+
+Unterminated string at line 1
+  Expected expression at line 1
+
+Cause:
+
+The string reaches the end of the input without a closing `"`. The scanner
+does not emit a string literal, so the parser cannot find an expression.
+
+Case 9: invalid expression error
+
+Purpose:
+
+Test the parser response to a binary operator without a right-hand operand.
+
+Source input:
+
+1 +
+
+Expected output:
+
+Expected expression at line 1
+
+Actual output:
+
+  Expected expression at line 1
+
+Cause:
+
+The `+` operator requires a right-hand expression, but the input ends
+immediately after the operator.
+
+----------
+Valid expression tree
+----------
+
+The following valid expression is used for the main precedence test:
+
+17 + 3 * 43 - (54 / 1) % 2 == 7283 != 92938 <= 83844
+
+A syntax tree that strictly follows the grammar is:
+
+Binary(
+    Binary(
+        Binary(
+            Binary(
+                Literal(17),
+                operator("+"),
+                Binary(Literal(3), operator("*"), Literal(43)),
+            ),
+            operator("-"),
+            Binary(
+                Grouping(
+                    Binary(Literal(54), operator("/"), Literal(1))
+                ),
+                operator("%"),
+                Literal(2),
+            ),
+        ),
+        operator("=="),
+        Literal(7283),
+    ),
+    operator("!="),
+    Binary(
+        Literal(92938),
+        operator("<="),
+        Literal(83844),
+    ),
+)
+
+The program prints:
+
+(!= (== (- (+ 17 (* 3 43)) (% (group (/ 54 1)) 2)) 7283) (<= 92938 83844))
+
+The innermost multiplication is nested inside the addition because `*` has
+higher precedence than `+`. The subtraction is then formed at the term level.
+The explicit parentheses create the `group` node around `54 / 1`, and the
+modulo operation is formed at the factor level. The equality operations are
+formed after the arithmetic and comparison expressions.
+
+----------
+Limitations
+----------
+
+The parser only accepts one expression at a time. A source file containing
+multiple statements or multiple expressions will produce an
+`Expected end of expression` error after the first expression.
+
+The scanner recognizes identifiers and many language keywords, but the parser
+does not yet support identifiers, variables, assignments, function calls,
+classes, conditionals, loops, or declarations.
+
+The scanner recognizes `and`, `or`, `&&`, and `||`, but the parser has no
+logical-expression grammar rules for them. Using these tokens in an
+expression results in a parse error.
+
+The scanner reports lexical errors by printing a message and continuing.
+Some lexical errors therefore produce a second parser error when the
+malformed token leaves the input incomplete.

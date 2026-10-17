@@ -116,7 +116,7 @@ class Parser:
     def parse(self):
         expression = self.expression()
         if not self.is_at_end():
-            raise self.error(self.peek(), "Expected end of expression.")
+            raise self.error(self.peek(), "Expected end of expression")
         return expression
 
     def expression(self):
@@ -180,10 +180,10 @@ class Parser:
             return Literal(self.advance().value)
         if self.match_lexemes("("):
             expression = self.expression()
-            self.consume_lexeme(")", "Expected ')' after expression.")
+            self.consume_lexeme(")", "Expected ')' after expression")
             return Grouping(expression)
 
-        raise self.error(self.peek(), "Expected expression.")
+        raise self.error(self.peek(), "Expected expression")
 
     def match_lexemes(self, *lexemes):
         for lexeme in lexemes:
@@ -352,18 +352,26 @@ class Scanner:
     def is_alpha(self, char):
         return ("a" <= char <= "z") or ("A" <= char <= "Z") or char == "_"
 
-if __name__ == "__main__":
-    print(f"{len(args)} arguments provided: {args}")
 
+def parse_and_print(source):
+    tokens = Scanner(source).scan_tokens()
+    expression = Parser(tokens).parse()
+    print(AstPrinter().print(expression))
+
+
+if __name__ == "__main__":
     if len(args) < 1:
         try:
             print("Entering REPL mode. Press Ctrl+C to exit.")
             while True:
                 user_input = input(">>> ")
-                scanner = Scanner(user_input)
-                tokens = scanner.scan_tokens()
-                print(tokens)
-        except KeyboardInterrupt:
+                if not user_input.strip():
+                    continue
+                try:
+                    parse_and_print(user_input)
+                except ParseError as error:
+                    print(f"Parse error: {error}")
+        except (EOFError, KeyboardInterrupt):
             print("\nExiting...")
             sys.exit(0)
 
@@ -372,13 +380,13 @@ if __name__ == "__main__":
         try:
             with open(file_path, 'r') as file:
                 content = file.read()
-                print(content)
-                scanner = Scanner(content)
-                tokens = scanner.scan_tokens()
-                print(tokens)
+                parse_and_print(content)
                 sys.exit(0)
         except FileNotFoundError:
             print(f"File not found: {file_path}")
+            sys.exit(1)
+        except ParseError as error:
+            print(f"Parse error: {error}")
             sys.exit(1)
 
     else:
