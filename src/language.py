@@ -63,9 +63,35 @@ class Grouping(Expr):
         return f"Grouping({self.expression!r})"
 
 
+class Statement:
+    pass
+
+
+class PrintStatement(Statement):
+    def __init__(self, expression):
+        self.expression = expression
+
+    def __repr__(self):
+        return f"PrintStatement({self.expression!r})"
+
+
+class ExpressionStatement(Statement):
+    def __init__(self, expression):
+        self.expression = expression
+
+    def __repr__(self):
+        return f"ExpressionStatement({self.expression!r})"
+
+
 class AstPrinter:
 
     def print(self, expression):
+        if isinstance(expression, (list, tuple)):
+            return "\n".join(self.print(item) for item in expression)
+        if isinstance(expression, PrintStatement):
+            return self.parenthesize("print", expression.expression)
+        if isinstance(expression, ExpressionStatement):
+            return self.print(expression.expression)
         if isinstance(expression, Binary):
             return self.visit_binary(expression)
         if isinstance(expression, Grouping):
@@ -113,8 +139,35 @@ class RuntimeError(Exception):
 
 class Interpreter:
 
-    def interpret(self, expression):
-        return self.evaluate(expression)
+    def interpret(self, statements):
+        if isinstance(statements, (list, tuple)):
+            for statement in statements:
+                self.execute(statement)
+            return None
+        if isinstance(statements, Statement):
+            self.execute(statements)
+            return None
+        return self.evaluate(statements)
+
+    def execute(self, statement):
+        if isinstance(statement, PrintStatement):
+            value = self.evaluate(statement.expression)
+            print(self.stringify(value))
+        elif isinstance(statement, ExpressionStatement):
+            self.evaluate(statement.expression)
+        else:
+            raise RuntimeError(
+                f"Unsupported statement type: {type(statement).__name__}"
+            )
+
+    def stringify(self, value):
+        if value is None:
+            return "none"
+        if isinstance(value, bool):
+            return str(value).lower()
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return str(value)
 
     def evaluate(self, expression):
         if isinstance(expression, Literal):
@@ -232,10 +285,33 @@ class Parser:
         self.current = 0
 
     def parse(self):
+        statements = []
+        while not self.is_at_end():
+            try:
+                statements.append(self.statement())
+            except ParseError as error:
+                self.synchronize()
+
+                if self.is_at_end():
+                    raise
+                print(f"Parse error: {error}")
+        return statements
+
+    def statement(self):
+        if self.match_lexemes("print"):
+            return self.print_statement()
+        return self.expression_statement()
+
+    def print_statement(self):
+        value = self.expression()
+        self.consume_lexeme(";", "Expected ';' after print value")
+        return PrintStatement(value)
+
+    def expression_statement(self):
         expression = self.expression()
-        if not self.is_at_end():
-            raise self.error(self.peek(), "Expected end of expression")
-        return expression
+        if self.check_lexeme(";"):
+            self.advance()
+        return ExpressionStatement(expression)
 
     def expression(self):
         return self.equality()
@@ -302,6 +378,18 @@ class Parser:
             return Grouping(expression)
 
         raise self.error(self.peek(), "Expected expression")
+
+    def synchronize(self):
+        while not self.is_at_end():
+            if self.previous().lexeme == ";":
+                return
+
+            if self.peek().lexeme in {
+                "class", "def", "for", "if", "print", "return", "var", "while",
+            }:
+                return
+
+            self.advance()
 
     def match_lexemes(self, *lexemes):
         for lexeme in lexemes:
@@ -473,15 +561,14 @@ class Scanner:
 
 def parse_and_print(source):
     tokens = Scanner(source).scan_tokens()
-    expression = Parser(tokens).parse()
-    print(AstPrinter().print(expression))
+    statements = Parser(tokens).parse()
+    print(AstPrinter().print(statements))
 
 
 def parse_and_interpret(source):
     tokens = Scanner(source).scan_tokens()
-    expression = Parser(tokens).parse()
-    print(AstPrinter().print(expression))
-    print(Interpreter().interpret(expression))
+    statements = Parser(tokens).parse()
+    Interpreter().interpret(statements)
 
 
 if __name__ == "__main__":

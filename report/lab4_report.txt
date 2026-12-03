@@ -1,0 +1,177 @@
+--------------------
+Lab 4 Report
+--------------------
+
+----------
+Grammar
+----------
+
+Lab 4 changes the top level of the parser from accepting one expression to
+accepting a sequence of statements:
+
+program            -> statement* EOF
+statement          -> printStatement | expressionStatement
+printStatement     -> "print" expression ";"
+expressionStatement -> expression ";"?
+
+The expression grammar remains the recursive-descent grammar from Lab 3:
+
+expression  -> equality
+equality    -> comparison (("!=" | "==") comparison)*
+comparison  -> term ((">" | ">=" | "<" | "<=") term)*
+term        -> factor (("-" | "+") factor)*
+factor      -> unary (("/" | "*" | "%") unary)*
+unary       -> ("!" | "-") unary | primary
+primary     -> literal | "(" expression ")"
+
+The parser creates a `PrintStatement` node for a print statement and an
+`ExpressionStatement` node for a standalone expression. `Statement` is the
+shared base class for both statement types. The parser returns a list of
+statement nodes when source contains multiple statements.
+
+A print statement begins with the `print` keyword, evaluates one expression,
+and requires a terminating semicolon:
+
+print 1 + 2;
+
+An expression statement consists of an expression. It may include a semicolon,
+but the semicolon is optional:
+
+40 + 2
+40 + 2;
+
+----------------
+Dependency/setup
+----------------
+
+The project has no external dependencies.
+
+To run the program in REPL mode:
+
+python src\language.py
+
+To run a source file:
+
+python src\language.py <filepath>
+
+------------
+Execution
+------------
+
+The `Interpreter` now distinguishes statements from expressions. `interpret()`
+accepts a list of statements, executes each statement in order, and otherwise
+can still evaluate a single expression for compatibility.
+
+`execute()` dispatches print statements and expression statements:
+
+- A `PrintStatement` evaluates its expression and prints the resulting value.
+- An `ExpressionStatement` evaluates its expression but does not print it.
+
+The interpreter's `stringify()` method provides Language-style output:
+
+- `none` prints as `none`
+- Booleans print as `true` or `false`
+- Floating-point values that are whole numbers print without a decimal
+- Strings print without surrounding quotation marks
+
+The AST printer also recognizes statement nodes. Print statements are shown
+in Lisp-style prefix notation:
+
+(print (+ 1 2))
+
+Expression statements are represented by their expression, so a standalone
+`40 + 2` expression is printed as:
+
+(+ 40 2)
+
+----------------
+Panic-mode recovery
+----------------
+
+The parser catches `ParseError` exceptions around statement parsing. After an
+error, it calls `synchronize()` to discard tokens until it reaches a semicolon
+or a keyword that can begin another statement. Parsing then continues with
+the next statement.
+
+The synchronization keywords include `class`, `def`, `for`, `if`, `print`,
+`return`, `var`, and `while`. If recovery reaches the end of the input, the
+original parse error is raised.
+
+----------
+Test cases
+----------
+
+Case 1: lab4_test1.txt
+
+Source input:
+
+"one"
+true;
+print 2 +
+
+Expected AST behavior:
+
+The `"one"` and `true;` statements should parse as expression statements.
+The final print statement should encounter a missing right-hand expression
+after `+`.
+
+Expected program output:
+
+The test should report the incomplete print expression as a parse error.
+
+Actual output:
+
+Error: Expected expression at line 3
+
+Cause:
+
+The expression after `+` is missing. The parser expects a primary expression
+at the end of the print statement.
+
+
+
+Case 2: lab4_test2.txt
+
+Source input:
+
+4 + 2;
+print "one";
+print true;
+print 1 + 2;
+print none;
+
+Expected behavior:
+
+All five statements should parse and execute in order.
+The standalone `4 + 2;` expression should evaluate without printed output.
+The print statements should display:
+
+one
+true
+3
+none
+
+Actual output:
+
+one
+true
+3
+none
+
+
+----------
+Limitations
+----------
+
+Expression statements with a semicolon are accepted, but print statements
+always require a semicolon.
+
+The parser supports print statements and standalone expression statements,
+but it does not yet support variable declarations or assignments.
+`print x;` currently behaves as an expected-expression error because
+identifier expressions are not implemented.
+
+Panic-mode recovery can report a parse error and continue to later statements
+when a synchronization point is present. It cannot recover perfectly from
+every malformed construct, especially nested expressions or malformed input
+without a semicolon or statement boundary.
