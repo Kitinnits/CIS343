@@ -107,6 +107,124 @@ class ParseError(Exception):
     pass
 
 
+class RuntimeError(Exception):
+    pass
+
+
+class Interpreter:
+
+    def interpret(self, expression):
+        return self.evaluate(expression)
+
+    def evaluate(self, expression):
+        if isinstance(expression, Literal):
+            return expression.value
+        if isinstance(expression, Grouping):
+            return self.evaluate(expression.expression)
+        if isinstance(expression, Unary):
+            return self.evaluate_unary(expression)
+        if isinstance(expression, Binary):
+            return self.evaluate_binary(expression)
+        raise RuntimeError(
+            f"Unsupported expression type: {type(expression).__name__}"
+        )
+
+    def evaluate_unary(self, expression):
+        right = self.evaluate(expression.right)
+
+        if expression.operator.lexeme == "-":
+            self.check_number_operand(expression.operator, right)
+            return -self.number_value(right)
+        if expression.operator.lexeme == "!":
+            return not self.is_truthy(right)
+
+        raise RuntimeError(
+            f"Unsupported unary operator {expression.operator.lexeme!r}"
+        )
+
+    def evaluate_binary(self, expression):
+        left = self.evaluate(expression.left)
+        right = self.evaluate(expression.right)
+        operator = expression.operator.lexeme
+
+        if operator == "-":
+            self.check_number_operands(expression.operator, left, right)
+            return self.number_value(left) - self.number_value(right)
+        if operator == "+":
+            if self.is_number(left) and self.is_number(right):
+                return self.number_value(left) + self.number_value(right)
+            if isinstance(left, str) and isinstance(right, str):
+                return left + right
+            raise RuntimeError(
+                "Operands must be two numbers or two strings."
+            )
+        if operator == "*":
+            self.check_number_operands(expression.operator, left, right)
+            return self.number_value(left) * self.number_value(right)
+        if operator == "/":
+            self.check_number_operands(expression.operator, left, right)
+            right = self.number_value(right)
+            if right == 0:
+                raise RuntimeError("Cannot divide by zero.")
+            return self.number_value(left) / right
+        if operator == "%":
+            self.check_number_operands(expression.operator, left, right)
+            right = self.number_value(right)
+            if right == 0:
+                raise RuntimeError("Cannot divide by zero.")
+            return self.number_value(left) % right
+        if operator == ">":
+            self.check_number_operands(expression.operator, left, right)
+            return self.number_value(left) > self.number_value(right)
+        if operator == ">=":
+            self.check_number_operands(expression.operator, left, right)
+            return self.number_value(left) >= self.number_value(right)
+        if operator == "<":
+            self.check_number_operands(expression.operator, left, right)
+            return self.number_value(left) < self.number_value(right)
+        if operator == "<=":
+            self.check_number_operands(expression.operator, left, right)
+            return self.number_value(left) <= self.number_value(right)
+        if operator == "==":
+            return self.is_equal(left, right)
+        if operator == "!=":
+            return not self.is_equal(left, right)
+
+        raise RuntimeError(f"Unsupported binary operator {operator!r}")
+
+    def check_number_operand(self, operator, operand):
+        if not self.is_number(operand):
+            raise RuntimeError(
+                f"Operand for {operator.lexeme!r} must be a number."
+            )
+
+    def check_number_operands(self, operator, left, right):
+        if not self.is_number(left) or not self.is_number(right):
+            raise RuntimeError(
+                f"Operands for {operator.lexeme!r} must be numbers."
+            )
+
+    def is_number(self, value):
+        return isinstance(value, (int, float, bool))
+
+    def number_value(self, value):
+        if isinstance(value, bool):
+            return int(value)
+        return value
+
+    def is_truthy(self, value):
+        if value is None:
+            return False
+        if isinstance(value, bool):
+            return value
+        return True
+
+    def is_equal(self, left, right):
+        if self.is_number(left) and self.is_number(right):
+            return self.number_value(left) == self.number_value(right)
+        return type(left) is type(right) and left == right
+
+
 class Parser:
 
     def __init__(self, tokens):
@@ -359,6 +477,13 @@ def parse_and_print(source):
     print(AstPrinter().print(expression))
 
 
+def parse_and_interpret(source):
+    tokens = Scanner(source).scan_tokens()
+    expression = Parser(tokens).parse()
+    print(AstPrinter().print(expression))
+    print(Interpreter().interpret(expression))
+
+
 if __name__ == "__main__":
     if len(args) < 1:
         try:
@@ -368,9 +493,9 @@ if __name__ == "__main__":
                 if not user_input.strip():
                     continue
                 try:
-                    parse_and_print(user_input)
-                except ParseError as error:
-                    print(f"Parse error: {error}")
+                    parse_and_interpret(user_input)
+                except (ParseError, RuntimeError) as error:
+                    print(f"Error: {error}")
         except (EOFError, KeyboardInterrupt):
             print("\nExiting...")
             sys.exit(0)
@@ -380,13 +505,13 @@ if __name__ == "__main__":
         try:
             with open(file_path, 'r') as file:
                 content = file.read()
-                parse_and_print(content)
+                parse_and_interpret(content)
                 sys.exit(0)
         except FileNotFoundError:
             print(f"File not found: {file_path}")
             sys.exit(1)
-        except ParseError as error:
-            print(f"Parse error: {error}")
+        except (ParseError, RuntimeError) as error:
+            print(f"Error: {error}")
             sys.exit(1)
 
     else:
