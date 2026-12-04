@@ -63,6 +63,23 @@ class Grouping(Expr):
         return f"Grouping({self.expression!r})"
 
 
+class Variable(Expr):
+    def __init__(self, name):
+        self.name = name
+
+    def __repr__(self):
+        return f"Variable({self.name.lexeme!r})"
+
+
+class Assign(Expr):
+    def __init__(self, name, value):
+        self.name = name
+        self.value = value
+
+    def __repr__(self):
+        return f"Assign({self.name.lexeme!r}, {self.value!r})"
+
+
 class Statement:
     pass
 
@@ -83,6 +100,23 @@ class ExpressionStatement(Statement):
         return f"ExpressionStatement({self.expression!r})"
 
 
+class VarDeclaration(Statement):
+    def __init__(self, name, initializer):
+        self.name = name
+        self.initializer = initializer
+
+    def __repr__(self):
+        return f"VarDeclaration({self.name.lexeme!r}, {self.initializer!r})"
+
+
+class Block(Statement):
+    def __init__(self, statements):
+        self.statements = statements
+
+    def __repr__(self):
+        return f"Block({self.statements!r})"
+
+
 class AstPrinter:
 
     def print(self, expression):
@@ -92,6 +126,15 @@ class AstPrinter:
             return self.parenthesize("print", expression.expression)
         if isinstance(expression, ExpressionStatement):
             return self.print(expression.expression)
+        if isinstance(expression, VarDeclaration):
+            initializer = (
+                "none" if expression.initializer is None
+                else self.print(expression.initializer)
+            )
+            return f"(var {expression.name.lexeme} {initializer})"
+        if isinstance(expression, Block):
+            statements = "\n".join(self.print(statement) for statement in expression.statements)
+            return f"(block\n{statements}\n)" if statements else "(block)"
         if isinstance(expression, Binary):
             return self.visit_binary(expression)
         if isinstance(expression, Grouping):
@@ -100,6 +143,10 @@ class AstPrinter:
             return self.visit_literal(expression)
         if isinstance(expression, Unary):
             return self.visit_unary(expression)
+        if isinstance(expression, Variable):
+            return expression.name.lexeme
+        if isinstance(expression, Assign):
+            return f"(= {expression.name.lexeme} {self.print(expression.value)})"
         raise TypeError(f"Unsupported expression type: {type(expression).__name__}")
 
     def visit_binary(self, expression):
@@ -137,7 +184,44 @@ class RuntimeError(Exception):
     pass
 
 
+class Environment:
+    def __init__(self, enclosing=None):
+        self.values = {}
+        self.enclosing = enclosing
+
+    def define(self, name, value):
+        if name.lexeme in self.values:
+            raise RuntimeError(
+                f"Variable {name.lexeme!r} has already been declared "
+                f"at line {name.line}."
+            )
+        self.values[name.lexeme] = value
+
+    def get(self, name):
+        if name.lexeme in self.values:
+            return self.values[name.lexeme]
+        if self.enclosing is not None:
+            return self.enclosing.get(name)
+        raise RuntimeError(
+            f"Undefined variable {name.lexeme!r} at line {name.line}."
+        )
+
+    def assign(self, name, value):
+        if name.lexeme in self.values:
+            self.values[name.lexeme] = value
+            return
+        if self.enclosing is not None:
+            self.enclosing.assign(name, value)
+            return
+        raise RuntimeError(
+            f"Undefined variable {name.lexeme!r} at line {name.line}."
+        )
+
+
 class Interpreter:
+
+    def __init__(self):
+        self.environment = Environment()
 
     def interpret(self, statements):
         if isinstance(statements, (list, tuple)):
@@ -155,10 +239,26 @@ class Interpreter:
             print(self.stringify(value))
         elif isinstance(statement, ExpressionStatement):
             self.evaluate(statement.expression)
+        elif isinstance(statement, VarDeclaration):
+            value = None
+            if statement.initializer is not None:
+                value = self.evaluate(statement.initializer)
+            self.environment.define(statement.name, value)
+        elif isinstance(statement, Block):
+            self.execute_block(statement.statements, Environment(self.environment))
         else:
             raise RuntimeError(
                 f"Unsupported statement type: {type(statement).__name__}"
             )
+
+    def execute_block(self, statements, environment):
+        previous = self.environment
+        try:
+            self.environment = environment
+            for statement in statements:
+                self.execute(statement)
+        finally:
+            self.environment = previous
 
     def stringify(self, value):
         if value is None:
@@ -172,6 +272,12 @@ class Interpreter:
     def evaluate(self, expression):
         if isinstance(expression, Literal):
             return expression.value
+        if isinstance(expression, Variable):
+            return self.environment.get(expression.name)
+        if isinstance(expression, Assign):
+            value = self.evaluate(expression.value)
+            self.environment.assign(expression.name, value)
+            return value
         if isinstance(expression, Grouping):
             return self.evaluate(expression.expression)
         if isinstance(expression, Unary):
@@ -300,12 +406,34 @@ class Parser:
     def statement(self):
         if self.match_lexemes("print"):
             return self.print_statement()
+        if self.match_lexemes("var"):
+            return self.var_declaration()
+        if self.match_lexemes("{"):
+            return self.block_statement()
         return self.expression_statement()
+
+    def block_statement(self):
+        statements = []
+        while not self.check_lexeme("}") and not self.is_at_end():
+            statements.append(self.statement())
+        self.consume_lexeme("}", "Expected '}' after block")
+        return Block(statements)
 
     def print_statement(self):
         value = self.expression()
         self.consume_lexeme(";", "Expected ';' after print value")
         return PrintStatement(value)
+
+    def var_declaration(self):
+        name = self.consume_type(
+            TokenType.IDENTIFIER,
+            "Expected variable name",
+        )
+        initializer = None
+        if self.match_lexemes("="):
+            initializer = self.expression()
+        self.consume_lexeme(";", "Expected ';' after variable declaration")
+        return VarDeclaration(name, initializer)
 
     def expression_statement(self):
         expression = self.expression()
@@ -314,7 +442,21 @@ class Parser:
         return ExpressionStatement(expression)
 
     def expression(self):
-        return self.equality()
+        return self.assignment()
+
+    def assignment(self):
+        expression = self.equality()
+
+        if self.match_lexemes("="):
+            equals = self.previous()
+            value = self.assignment()
+
+            if isinstance(expression, Variable):
+                return Assign(expression.name, value)
+
+            raise self.error(equals, "Invalid assignment target")
+
+        return expression
 
     def equality(self):
         expression = self.comparison()
@@ -372,6 +514,8 @@ class Parser:
             return Literal(None)
         if self.check(TokenType.LITERAL):
             return Literal(self.advance().value)
+        if self.check(TokenType.IDENTIFIER):
+            return Variable(self.advance())
         if self.match_lexemes("("):
             expression = self.expression()
             self.consume_lexeme(")", "Expected ')' after expression")
@@ -400,6 +544,11 @@ class Parser:
 
     def consume_lexeme(self, lexeme, message):
         if self.check_lexeme(lexeme):
+            return self.advance()
+        raise self.error(self.peek(), message)
+
+    def consume_type(self, token_type, message):
+        if self.check(token_type):
             return self.advance()
         raise self.error(self.peek(), message)
 

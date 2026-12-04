@@ -1,0 +1,233 @@
+--------------------
+Lab 5 Report
+--------------------
+
+----------
+Grammar
+----------
+
+Lab 5 extends the statement grammar with variable declarations and blocks,
+and extends expressions with variable access and assignment:
+
+program             -> statement* EOF
+statement           -> printStatement
+                     | varDeclaration
+                     | block
+                     | expressionStatement
+printStatement      -> "print" expression ";"
+varDeclaration     -> "var" IDENTIFIER ("=" expression)? ";"
+block               -> "{" statement* "}"
+expressionStatement -> expression ";"?
+expression          -> assignment
+assignment          -> equality ("=" assignment)?
+primary             -> literal | IDENTIFIER | "(" expression ")"
+
+The existing recursive-descent grammar for equality, comparison, arithmetic,
+unary, and grouped expressions is unchanged. Assignment is right-associative.
+The parser only accepts an assignment target that is a variable; assigning
+to another expression is a parse error.
+
+The AST includes `Variable` and `Assign` expression nodes, as well as a
+`VarDeclaration` statement node and a `Block` statement node.
+
+Variable declarations use `var` and must end with a semicolon. An initializer
+is optional:
+
+var count = 1;
+var result;
+
+Variables can be accessed by name in expressions and changed with assignment:
+
+print count;
+count = count + 1;
+
+Blocks enclose zero or more statements in braces:
+
+{
+    var local = "inside";
+    print local;
+}
+
+----------------
+Dependency/setup
+----------------
+
+The project has no external dependencies.
+
+Run the Lab 5 source test from the repository root:
+
+python src\language.py test\lab5\lab5_test.txt
+
+The main program can also be started in REPL mode:
+
+python src\language.py
+
+----------
+Variables and scope choices
+----------
+
+An uninitialized declaration such as `var item;` creates the variable with
+the value `none`. This makes the declaration valid immediately, while keeping
+the language's existing `none` value as its explicit empty/default value.
+
+Reading or assigning a variable that has not been declared raises a runtime
+error. The interpreter does not implicitly create variables on access or
+assignment, which helps catch misspelled names and use-before-declaration.
+For example:
+
+print missing;
+
+produces:
+
+Undefined variable 'missing' at line 1.
+
+Redeclaring a name in the same scope raises a runtime error:
+
+var item = 1;
+var item = 2;
+
+produces:
+
+Variable 'item' has already been declared at line 1.
+
+Redeclaration is checked per environment, so a nested block may declare a
+variable with the same name as an enclosing variable. The inner variable
+shadows the outer one only while executing that block. Variable lookup walks
+from the current scope outward, and assignment updates the nearest existing
+declaration. A variable declared inside a block is not accessible after the
+block ends.
+
+The interpreter represents each block with a child `Environment` linked to
+its enclosing environment. It restores the prior environment after execution,
+including when execution exits due to a runtime error.
+
+----------
+Test cases
+----------
+
+Case 1: lab5_test.txt
+
+Purpose:
+
+Test variable declarations, nested block scopes, shadowing, and lookup of
+variables from enclosing scopes.
+
+Source input:
+
+var a = "global a";
+var b = "global b";
+var c = "global c";
+{
+    var a = "outer a";
+    var b = "outer b";
+    {
+        var a = "inner a";
+        print a;
+        print b;
+        print c;
+    }
+    print a;
+    print b;
+    print c;
+}
+print a;
+print b;
+print c;
+
+Expected output:
+
+inner a
+outer b
+global c
+outer a
+outer b
+global c
+global a
+global b
+global c
+
+Actual output:
+
+inner a
+outer b
+global c
+outer a
+outer b
+global c
+global a
+global b
+global c
+
+Explanation:
+
+The innermost block declares its own `a`, so it shadows the outer `a`.
+It does not declare `b` or `c`, so those names resolve to the nearest
+enclosing declarations. When each block ends, its local declarations are
+discarded and the previous scope becomes current again.
+
+Case 2: uninitialized variable and assignment
+
+Purpose:
+
+Verify that an omitted initializer defaults to `none` and that assignment
+changes an existing variable's value.
+
+Source input:
+
+var x;
+print x;
+var a = 1;
+a = 2;
+print a;
+
+Expected output:
+
+none
+2
+
+Actual output:
+
+none
+2
+
+Case 3: access before declaration
+
+Purpose:
+
+Verify that reading an undeclared variable reports a runtime error instead
+of implicitly creating a variable.
+
+Source input:
+
+print x;
+
+Expected and actual result:
+
+Undefined variable 'x' at line 1.
+
+Case 4: same-scope redeclaration
+
+Purpose:
+
+Verify that a variable name cannot be declared twice in the same scope.
+
+Source input:
+
+var x = 1;
+var x = 2;
+
+Expected and actual result:
+
+Variable 'x' has already been declared at line 1.
+
+----------
+Limitations
+----------
+
+Variables are dynamically typed and have no explicit type declarations.
+Assignments must target a variable name, and assignment to an undeclared
+variable is an error.
+
+Lexical block scopes are supported, but functions and closures are not yet
+implemented. Other scanned keywords such as `if`, `while`, and `def` also
+do not yet have corresponding parser or interpreter behavior.
