@@ -1,0 +1,14 @@
+var i = 5;
+if (i < 6) {
+    print "if true works";
+}
+if (i > 6) {
+    print "something went wrong";
+} else {
+    print "if false else works";
+}
+var while_loops = 0;
+while (while_loops < 5) {
+    print "while loop";
+    while_loops = while_loops + 1;
+}

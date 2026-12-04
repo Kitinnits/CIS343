@@ -1,0 +1,353 @@
+--------------------
+Lab 6 Report
+--------------------
+
+----------
+Grammar
+----------
+
+Lab 6 adds logical expressions and control-flow statements to the language.
+The statement grammar is:
+
+statement      -> forStatement
+                | ifStatement
+                | whileStatement
+                | printStatement
+                | varDeclaration
+                | block
+                | expressionStatement
+ifStatement    -> "if" "(" expression ")" statement
+                  ("else" statement)?
+whileStatement -> "while" "(" expression ")" statement
+forStatement   -> "for" "(" (varDeclaration | expression? ";")
+                  expression? ";" expression? ")" statement
+
+The `for` initializer is either a variable declaration, an expression
+statement, or empty. The condition and increment are also optional. The
+condition defaults to `true` when omitted.
+
+Logical operators are added below assignment and above equality:
+
+expression  -> assignment
+assignment  -> logicalOr ("=" assignment)?
+logicalOr   -> logicalAnd ("or" logicalAnd)*
+logicalAnd  -> equality ("and" equality)*
+equality    -> comparison (("!=" | "==") comparison)*
+comparison  -> term ((">" | ">=" | "<" | "<=") term)*
+term        -> factor (("-" | "+") factor)*
+factor      -> unary (("/" | "*" | "%") unary)*
+unary       -> ("!" | "-") unary | primary
+primary     -> literal | IDENTIFIER | "(" expression ")"
+
+Thus `and` has higher precedence than `or`, and both bind less tightly than
+equality and comparison. Assignment remains right-associative and must target
+a variable.
+
+----------
+Design and execution
+----------
+
+`and` and `or` short-circuit and return one of their operand values rather
+than always returning a boolean. `and` skips its right operand when the left
+operand is falsey; `or` skips its right operand when the left operand is
+truthy. In this language, only `false` and `none` are falsey; other values
+are truthy.
+
+An `if` statement evaluates its condition and executes either its then-branch
+or its optional else-branch. An `else` binds to the nearest unmatched `if`.
+Braces can be used to make nested branching clearer.
+
+This resolves the dangling-else ambiguity in nested conditionals. The parser
+parses the then-branch as a complete statement before checking for `else`.
+Because that statement may itself be an `if`, its `else` is consumed first:
+
+if (outer) if (inner) print "inner then"; else print "inner else";
+
+Here, the `else` belongs to `if (inner)`. To associate an `else` with the
+outer `if`, use braces to group the inner conditional:
+
+if (outer) {
+    if (inner) print "inner then";
+} else {
+    print "outer else";
+}
+
+A `while` statement reevaluates its condition before each iteration and runs
+its body while the condition is truthy.
+
+The parser desugars a `for` statement instead of adding a separate runtime
+loop node. The initializer is executed once, the condition becomes the
+condition of a `WhileStatement`, and the increment is appended to the loop
+body so it runs after each iteration. A missing condition becomes `true`.
+When the initializer is present, the parser wraps it and the loop in a block,
+so a variable declared in the initializer is scoped to the loop.
+
+The parser implements this transformation in `for_statement()`:
+
+    def for_statement(self):
+        self.consume_lexeme("(", "Expected '(' after 'for'")
+
+        if self.match_lexemes(";"):
+            initializer = None
+        elif self.match_lexemes("var"):
+            initializer = self.var_declaration()
+        else:
+            initializer = ExpressionStatement(self.expression())
+            self.consume_lexeme(";", "Expected ';' after for initializer")
+
+        condition = None
+        if not self.check_lexeme(";"):
+            condition = self.expression()
+        self.consume_lexeme(";", "Expected ';' after for condition")
+
+        increment = None
+        if not self.check_lexeme(")"):
+            increment = self.expression()
+        self.consume_lexeme(")", "Expected ')' after for clauses")
+
+        body = self.statement()
+
+        if increment is not None:
+            body = Block([body, ExpressionStatement(increment)])
+        if condition is None:
+            condition = Literal(True)
+
+        loop = WhileStatement(condition, body)
+        if initializer is not None:
+            return Block([initializer, loop])
+        return loop
+
+----------------
+Dependency/setup
+----------------
+
+The project has no external dependencies.
+
+Run the Lab 6 source tests from the repository root:
+
+python src\language.py test\lab6\lab6_test1.txt
+python src\language.py test\lab6\lab6_test2.txt
+python src\language.py test\lab6\lab6_test3.txt
+python src\language.py test\lab6\lab6_test4.txt
+
+The main program can also be started in REPL mode:
+
+python src\language.py
+
+----------
+Test cases
+----------
+
+Case 1: lab6_test1.txt
+
+Purpose:
+
+Test true and false `if` branches, an `else` branch, and a `while` loop
+whose condition changes through an assignment in its body.
+
+Source input:
+
+var i = 5;
+if (i < 6) {
+    print "if true works";
+}
+if (i > 6) {
+    print "something went wrong";
+} else {
+    print "if false else works";
+}
+var while_loops = 0;
+while (while_loops < 5) {
+    print "while loop";
+    while_loops = while_loops + 1;
+}
+
+Expected and actual output:
+
+if true works
+if false else works
+while loop
+while loop
+while loop
+while loop
+while loop
+
+Case 2: lab6_test2.txt
+
+Purpose:
+
+Test a `for` loop with a variable initializer, a comparison condition, an
+increment expression, and a block body.
+
+Source input:
+
+for (var i = 0; i < 5; i = i + 1) {
+    print "for loop works";
+}
+
+Expected and actual output:
+
+for loop works
+for loop works
+for loop works
+for loop works
+for loop works
+
+Case 3: lab6_test3.txt
+
+Purpose:
+
+Test truth-table behavior for `and` and `or`, logical expressions combined
+with comparisons, and assignment expressions used as logical operands.
+
+Source input:
+
+var i;
+print "true and true";
+print true and true;
+print "true and false";
+print true and false;
+print "false and true";
+print false and true;
+print "false and false";
+print false and false;
+print "1 == 1 and 4 < 6";
+print 1 == 1 and 4 < 6;
+print "false and i = 9";
+print false and i = 9;
+print "value of i afterwards";
+print i;
+print "--------------";
+print "true or true";
+print true or true;
+print "true or false";
+print true or false;
+print "false or true";
+print false or true;
+print "false or false";
+print false or false;
+print "1 == 1 or 2 > 7";
+print 1 == 1 or 2 > 7;
+print "true or i = 7";
+print true or i = 7;
+print "value of i afterwards";
+print i;
+
+Actual output:
+
+Parse error: Invalid assignment target at line 13
+Parse error: Invalid assignment target at line 28
+true and true
+true
+true and false
+false
+false and true
+false
+false and false
+false
+1 == 1 and 4 < 6
+true
+false and i = 9
+value of i afterwards
+none
+--------------
+true or true
+true
+true or false
+true
+false or true
+true
+false or false
+false
+1 == 1 or 2 > 7
+true
+true or i = 7
+value of i afterwards
+none
+
+In both cases, assignment has lower precedence than `and` and `or`, so the
+parser treats the complete logical expression as the assignment target.
+That is invalid; the failed print statements are skipped, and `i` remains
+`none`.
+
+Case 4: lab6_test4.txt
+
+Purpose:
+
+Test all explicit parser errors for missing control-flow parentheses and
+missing `for` clause separators. Each malformed statement is followed by a
+valid print statement to show parser recovery.
+
+Source input:
+
+// Missing opening parenthesis after for
+for true; print "recovered: for opening parenthesis";
+
+// Missing initializer semicolon
+for (1 true); print "recovered: for initializer semicolon";
+
+// Missing condition semicolon
+for (; true print "recovered: for condition semicolon";
+
+// Missing closing parenthesis after for clauses
+for (;; 1 print "recovered: for closing parenthesis";
+
+// Missing opening parenthesis after if
+if true; print "recovered: if opening parenthesis";
+
+// Missing closing parenthesis after if condition
+if (true print "recovered: if closing parenthesis";
+
+// Missing opening parenthesis after while
+while true; print "recovered: while opening parenthesis";
+
+// Missing closing parenthesis after while condition
+while (true print "recovered: while closing parenthesis";
+
+Expected errors:
+
+Expected '(' after 'for'
+Expected ';' after for initializer
+Expected ';' after for condition
+Expected ')' after for clauses
+Expected '(' after 'if'
+Expected ')' after if condition
+Expected '(' after 'while'
+Expected ')' after while condition
+
+Actual output:
+
+Parse error: Expected '(' after 'for' at line 2
+Parse error: Expected ';' after for initializer at line 5
+Parse error: Expected ';' after for condition at line 8
+Parse error: Expected ')' after for clauses at line 11
+Parse error: Expected '(' after 'if' at line 14
+Parse error: Expected ')' after if condition at line 17
+Parse error: Expected '(' after 'while' at line 20
+Parse error: Expected ')' after while condition at line 23
+recovered: for opening parenthesis
+recovered: for initializer semicolon
+recovered: for condition semicolon
+recovered: for closing parenthesis
+recovered: if opening parenthesis
+recovered: if closing parenthesis
+recovered: while opening parenthesis
+recovered: while closing parenthesis
+
+The parser reports each syntax error and synchronizes at a statement boundary,
+allowing later valid statements to be parsed and executed.
+
+----------
+Limitations
+----------
+
+There are no `break` or `continue` statements. A `while` loop whose condition
+never becomes false will continue indefinitely.
+
+Conditions use general truthiness rather than requiring boolean values:
+`false` and `none` are falsey, while all other values are truthy.
+
+Variable declarations are statements, not expressions. They cannot be used
+as operands in `print`, comparison, `and`, or `or` expressions. Assignment is
+an expression, but needs parentheses when used as a logical operand, as shown
+in Case 3.

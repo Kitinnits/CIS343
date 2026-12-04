@@ -55,6 +55,19 @@ class Binary(Expr):
         )
 
 
+class Logical(Expr):
+    def __init__(self, left, operator, right):
+        self.left = left
+        self.operator = operator
+        self.right = right
+
+    def __repr__(self):
+        return (
+            f"Logical({self.left!r}, {self.operator.lexeme!r}, "
+            f"{self.right!r})"
+        )
+
+
 class Grouping(Expr):
     def __init__(self, expression):
         self.expression = expression
@@ -117,6 +130,28 @@ class Block(Statement):
         return f"Block({self.statements!r})"
 
 
+class IfStatement(Statement):
+    def __init__(self, condition, then_branch, else_branch):
+        self.condition = condition
+        self.then_branch = then_branch
+        self.else_branch = else_branch
+
+    def __repr__(self):
+        return (
+            f"IfStatement({self.condition!r}, {self.then_branch!r}, "
+            f"{self.else_branch!r})"
+        )
+
+
+class WhileStatement(Statement):
+    def __init__(self, condition, body):
+        self.condition = condition
+        self.body = body
+
+    def __repr__(self):
+        return f"WhileStatement({self.condition!r}, {self.body!r})"
+
+
 class AstPrinter:
 
     def print(self, expression):
@@ -135,8 +170,25 @@ class AstPrinter:
         if isinstance(expression, Block):
             statements = "\n".join(self.print(statement) for statement in expression.statements)
             return f"(block\n{statements}\n)" if statements else "(block)"
+        if isinstance(expression, IfStatement):
+            branches = [expression.condition, expression.then_branch]
+            if expression.else_branch is not None:
+                branches.append(expression.else_branch)
+            return self.parenthesize("if", *branches)
+        if isinstance(expression, WhileStatement):
+            return self.parenthesize(
+                "while",
+                expression.condition,
+                expression.body,
+            )
         if isinstance(expression, Binary):
             return self.visit_binary(expression)
+        if isinstance(expression, Logical):
+            return self.parenthesize(
+                expression.operator.lexeme,
+                expression.left,
+                expression.right,
+            )
         if isinstance(expression, Grouping):
             return self.visit_grouping(expression)
         if isinstance(expression, Literal):
@@ -246,6 +298,14 @@ class Interpreter:
             self.environment.define(statement.name, value)
         elif isinstance(statement, Block):
             self.execute_block(statement.statements, Environment(self.environment))
+        elif isinstance(statement, IfStatement):
+            if self.is_truthy(self.evaluate(statement.condition)):
+                self.execute(statement.then_branch)
+            elif statement.else_branch is not None:
+                self.execute(statement.else_branch)
+        elif isinstance(statement, WhileStatement):
+            while self.is_truthy(self.evaluate(statement.condition)):
+                self.execute(statement.body)
         else:
             raise RuntimeError(
                 f"Unsupported statement type: {type(statement).__name__}"
@@ -284,6 +344,8 @@ class Interpreter:
             return self.evaluate_unary(expression)
         if isinstance(expression, Binary):
             return self.evaluate_binary(expression)
+        if isinstance(expression, Logical):
+            return self.evaluate_logical(expression)
         raise RuntimeError(
             f"Unsupported expression type: {type(expression).__name__}"
         )
@@ -351,6 +413,15 @@ class Interpreter:
 
         raise RuntimeError(f"Unsupported binary operator {operator!r}")
 
+    def evaluate_logical(self, expression):
+        left = self.evaluate(expression.left)
+        if expression.operator.lexeme == "or":
+            if self.is_truthy(left):
+                return left
+        elif not self.is_truthy(left):
+            return left
+        return self.evaluate(expression.right)
+
     def check_number_operand(self, operator, operand):
         if not self.is_number(operand):
             raise RuntimeError(
@@ -404,6 +475,12 @@ class Parser:
         return statements
 
     def statement(self):
+        if self.match_lexemes("for"):
+            return self.for_statement()
+        if self.match_lexemes("if"):
+            return self.if_statement()
+        if self.match_lexemes("while"):
+            return self.while_statement()
         if self.match_lexemes("print"):
             return self.print_statement()
         if self.match_lexemes("var"):
@@ -411,6 +488,56 @@ class Parser:
         if self.match_lexemes("{"):
             return self.block_statement()
         return self.expression_statement()
+
+    def for_statement(self):
+        self.consume_lexeme("(", "Expected '(' after 'for'")
+
+        if self.match_lexemes(";"):
+            initializer = None
+        elif self.match_lexemes("var"):
+            initializer = self.var_declaration()
+        else:
+            initializer = ExpressionStatement(self.expression())
+            self.consume_lexeme(";", "Expected ';' after for initializer")
+
+        condition = None
+        if not self.check_lexeme(";"):
+            condition = self.expression()
+        self.consume_lexeme(";", "Expected ';' after for condition")
+
+        increment = None
+        if not self.check_lexeme(")"):
+            increment = self.expression()
+        self.consume_lexeme(")", "Expected ')' after for clauses")
+
+        body = self.statement()
+
+        if increment is not None:
+            body = Block([body, ExpressionStatement(increment)])
+        if condition is None:
+            condition = Literal(True)
+
+        loop = WhileStatement(condition, body)
+        if initializer is not None:
+            return Block([initializer, loop])
+        return loop
+
+    def if_statement(self):
+        self.consume_lexeme("(", "Expected '(' after 'if'")
+        condition = self.expression()
+        self.consume_lexeme(")", "Expected ')' after if condition")
+        then_branch = self.statement()
+        else_branch = None
+        if self.match_lexemes("else"):
+            else_branch = self.statement()
+        return IfStatement(condition, then_branch, else_branch)
+
+    def while_statement(self):
+        self.consume_lexeme("(", "Expected '(' after 'while'")
+        condition = self.expression()
+        self.consume_lexeme(")", "Expected ')' after while condition")
+        body = self.statement()
+        return WhileStatement(condition, body)
 
     def block_statement(self):
         statements = []
@@ -445,7 +572,7 @@ class Parser:
         return self.assignment()
 
     def assignment(self):
-        expression = self.equality()
+        expression = self.logical_or()
 
         if self.match_lexemes("="):
             equals = self.previous()
@@ -456,6 +583,22 @@ class Parser:
 
             raise self.error(equals, "Invalid assignment target")
 
+        return expression
+
+    def logical_or(self):
+        expression = self.logical_and()
+        while self.match_lexemes("or"):
+            operator = self.previous()
+            right = self.logical_and()
+            expression = Logical(expression, operator, right)
+        return expression
+
+    def logical_and(self):
+        expression = self.equality()
+        while self.match_lexemes("and"):
+            operator = self.previous()
+            right = self.equality()
+            expression = Logical(expression, operator, right)
         return expression
 
     def equality(self):

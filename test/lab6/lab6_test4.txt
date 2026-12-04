@@ -1,0 +1,23 @@
+// Missing opening parenthesis after for
+for true; print "recovered: for opening parenthesis";
+
+// Missing initializer semicolon
+for (1 true); print "recovered: for initializer semicolon";
+
+// Missing condition semicolon
+for (; true print "recovered: for condition semicolon";
+
+// Missing closing parenthesis after for clauses
+for (;; 1 print "recovered: for closing parenthesis";
+
+// Missing opening parenthesis after if
+if true; print "recovered: if opening parenthesis";
+
+// Missing closing parenthesis after if condition
+if (true print "recovered: if closing parenthesis";
+
+// Missing opening parenthesis after while
+while true; print "recovered: while opening parenthesis";
+
+// Missing closing parenthesis after while condition
+while (true print "recovered: while closing parenthesis";
